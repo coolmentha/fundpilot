@@ -28,6 +28,15 @@ public interface EastmoneyPush2Client {
     String fetchIndexRealtimeRaw(@Param("secids") String secids);
 
     /**
+     * 单只指数当日实时 OHLCV（用于盘中动态拼接当天 K 线）。
+     * <p>fields:f2 最新价、f5 成交量(手)、f12 代码、f13 市场、f15 最高、f16 最低、f17 开盘、f124 行情时间戳。
+     *
+     * @param secid secid 格式(如 "1.000300"、"2.930713")
+     */
+    @RequestLine("GET /api/qt/ulist.np/get?fields=f2%2Cf5%2Cf12%2Cf13%2Cf15%2Cf16%2Cf17%2Cf124&secids={secid}")
+    String fetchIndexRealtimeBarRaw(@Param("secid") String secid);
+
+    /**
      * 行业板块涨跌 + 资金流向。fs=m:90 t:2 是行业板块过滤条件。
      * <p>fields:f3 涨跌幅、f6 成交额、f12 板块代码、f14 板块名称、f62 主力净流入。
      * <p>单页最多返回 100 条(实测 pz 调到 200/500 仍只返回 100),行业板块总数约 500,

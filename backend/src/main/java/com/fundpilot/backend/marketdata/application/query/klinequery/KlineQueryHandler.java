@@ -5,12 +5,16 @@ import com.fundpilot.backend.marketdata.application.gateway.klinequery.IndexKlin
 import com.fundpilot.backend.marketdata.application.gateway.portfoliofund.OwnedFundProductGateway;
 import com.fundpilot.backend.marketdata.application.query.indexkline.IndexKlineQueryHandler;
 import com.fundpilot.backend.marketdata.application.query.navhistory.NavHistoryQueryHandler;
+import com.fundpilot.backend.marketdata.application.query.tradingcalendar.TradingCalendarQueryHandler;
 import com.fundpilot.backend.platform.web.error.BusinessException;
 import com.fundpilot.backend.platform.web.error.ErrorCode;
+import com.fundpilot.backend.sharedkernel.time.ChinaTradingDate;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -34,12 +38,16 @@ public class KlineQueryHandler {
     private static final int MIN_DAILY_BARS = 740;
     /** 历史回补重试间隔：源本身历史不足时避免每次查询都打远程。 */
     private static final Duration BACKFILL_RETRY_INTERVAL = Duration.ofHours(24);
+    /** A 股开盘时间（北京时间 09:30），盘前不尝试拼接当天 K 线。 */
+    private static final LocalTime MARKET_OPEN_TIME = LocalTime.of(9, 30);
 
     private final OwnedFundProductGateway products;
     private final IndexKlineQueryHandler cachedKlines;
     private final IndexKlineSourceGateway source;
     private final NavHistoryQueryHandler navs;
     private final IndexKlineCommandHandler klineCommands;
+    private final TradingCalendarQueryHandler calendar;
+    private final Clock clock;
     private final Map<String, Instant> backfillAttemptedAt = new ConcurrentHashMap<>();
 
     public Kline getKlineForPortfolioFund(long portfolioFundId, String period) {
@@ -53,7 +61,9 @@ public class KlineQueryHandler {
         if (isIndexLike(product.productType()) && benchmark != null && !benchmark.isBlank()) {
             List<IndexKlineQueryHandler.Bar> cached = cachedKlines.findAll(benchmark);
             if (!cached.isEmpty()) {
-                return new Kline("kline", benchmark, aggregate(ensureHistoryDepth(benchmark, fundId, cached), period));
+                List<IndexKlineQueryHandler.Bar> daily = appendTodayBarIfNeeded(
+                        benchmark, ensureHistoryDepth(benchmark, fundId, cached));
+                return new Kline("kline", benchmark, aggregate(daily, period));
             }
             try {
                 return new Kline("kline", benchmark, source.fetch(toSecid(benchmark), mapPeriod(period), KLINE_LIMIT)
@@ -90,6 +100,34 @@ public class KlineQueryHandler {
         } catch (RuntimeException exception) {
             log.warn("基金 {} 指数 {} 日K历史回补失败，沿用现有缓存", fundId, benchmark, exception);
             return cached;
+        }
+    }
+
+    /**
+     * 交易日开盘后，若本地日 K 缓存最新一根早于今天，则动态拉取当日实时 K 线拼到末尾（不写库）。
+     * 这样盘中或收盘落库前也能展示当天走势，且不会污染 index_kline 历史表。
+     */
+    private List<IndexKlineQueryHandler.Bar> appendTodayBarIfNeeded(String benchmark,
+            List<IndexKlineQueryHandler.Bar> daily) {
+        if (daily.isEmpty()) return daily;
+        Instant now = clock.instant();
+        if (now.atZone(ChinaTradingDate.ZONE).toLocalTime().isBefore(MARKET_OPEN_TIME)) return daily;
+        Instant today = ChinaTradingDate.toUtcDate(now);
+        if (!daily.getLast().tradeDate().isBefore(today) || !calendar.isTradingDay(today)) return daily;
+        try {
+            return source.fetchTodayBar(toSecid(benchmark), today)
+                    .filter(bar -> today.equals(bar.tradeDate()))
+                    .map(bar -> {
+                        List<IndexKlineQueryHandler.Bar> merged = new ArrayList<>(daily.size() + 1);
+                        merged.addAll(daily);
+                        merged.add(new IndexKlineQueryHandler.Bar(bar.tradeDate(), bar.open(), bar.high(),
+                                bar.low(), bar.close(), bar.volume()));
+                        return List.copyOf(merged);
+                    })
+                    .orElse(daily);
+        } catch (RuntimeException exception) {
+            log.debug("指数 {} 当日实时 K 线拼接失败，沿用历史缓存", benchmark, exception);
+            return daily;
         }
     }
 

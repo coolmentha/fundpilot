@@ -44,4 +44,30 @@ class EastmoneyJsParserIndexKlineTest {
                 """;
         assertThat(EastmoneyJsParser.parseIndexKline(empty).bars()).isEmpty();
     }
+
+    @Test
+    void parseIndexRealtimeBar() {
+        // 1782367200 = 2026-06-25T06:00:00Z = 北京时间 2026-06-25 14:00:00
+        String raw = """
+                {"data":{"diff":[{"f2":360050,"f5":123456,"f12":"000300","f13":1,
+                "f15":362000,"f16":358000,"f17":359000,"f124":1782367200}]}}
+                """;
+        IndexKline.Bar bar = EastmoneyJsParser.parseIndexRealtimeBar(raw);
+
+        assertThat(bar).isNotNull();
+        assertThat(bar.date()).isEqualTo(Instant.parse("2026-06-25T00:00:00Z"));
+        assertThat(bar.open()).isEqualByComparingTo("3590.00");
+        assertThat(bar.high()).isEqualByComparingTo("3620.00");
+        assertThat(bar.low()).isEqualByComparingTo("3580.00");
+        assertThat(bar.close()).isEqualByComparingTo("3600.50");
+        assertThat(bar.volume()).isEqualTo(123456L);
+    }
+
+    @Test
+    void parseIndexRealtimeBarReturnsNullWhenOhlcMissing() {
+        String missing = """
+                {"data":{"diff":[{"f2":"-","f5":0,"f12":"000300","f13":1,"f15":"-","f16":"-","f17":"-","f124":1782367200}]}}
+                """;
+        assertThat(EastmoneyJsParser.parseIndexRealtimeBar(missing)).isNull();
+    }
 }

@@ -402,6 +402,43 @@ public final class EastmoneyJsParser {
         }
     }
 
+    /**
+     * 解析 push2 ulist.np 单只指数当日实时 OHLCV，用于盘中动态拼接当天 K 线。
+     * <p>f2/f15/f16/f17 需 ÷100 还原；f5 为成交量（手）；f124 为 Unix 秒时间戳，
+     * 按北京时间映射到交易日 UTC 00:00 Instant。任一价格缺失或非正时返回 null。
+     */
+    public static IndexKline.Bar parseIndexRealtimeBar(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode diff = MAPPER.readTree(rawJson).path("data").path("diff");
+            if (!diff.isArray() || diff.isEmpty()) {
+                return null;
+            }
+            JsonNode node = diff.get(0);
+            BigDecimal close = scaledDecimal(node, "f2", 100);
+            BigDecimal high = scaledDecimal(node, "f15", 100);
+            BigDecimal low = scaledDecimal(node, "f16", 100);
+            BigDecimal open = scaledDecimal(node, "f17", 100);
+            JsonNode timeNode = node.path("f124");
+            if (open == null || close == null || high == null || low == null
+                    || open.signum() <= 0 || close.signum() <= 0 || high.signum() <= 0 || low.signum() <= 0
+                    || !timeNode.isIntegralNumber() || !timeNode.canConvertToLong()) {
+                return null;
+            }
+            long epochSecond = timeNode.longValue();
+            if (epochSecond <= 0) {
+                return null;
+            }
+            Instant tradeDate = ChinaTradingDate.toUtcDate(Instant.ofEpochSecond(epochSecond));
+            long volume = Math.max(0L, node.path("f5").asLong(0L));
+            return new IndexKline.Bar(tradeDate, open, close, high, low, volume);
+        } catch (java.io.IOException | java.time.DateTimeException e) {
+            throw new IllegalStateException("指数实时 K 线 JSON 解析失败", e);
+        }
+    }
+
     /** 取 JSON 节点的字符串值,缺失返 null。 */
     private static String textOrNull(com.fasterxml.jackson.databind.JsonNode node, String field) {
         com.fasterxml.jackson.databind.JsonNode child = node.path(field);

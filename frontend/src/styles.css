@@ -1381,6 +1381,91 @@ a:focus-visible { outline: 2px solid color-mix(in srgb, var(--color-primary) 55%
     position: relative;
 }
 
+.kline-quote-header {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    background: var(--color-surface-2);
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+}
+
+.kline-quote-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 18px;
+}
+
+.kline-quote-price {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+
+.kline-quote-delta {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.kline-quote-ohlcv {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-left: auto;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.kline-quote-ohlcv em {
+    font-style: normal;
+    margin-right: 4px;
+}
+
+.kline-range-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--color-border);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.kline-range-date {
+    font-weight: 600;
+}
+
+.kline-indicator-row,
+.kline-sub-readout {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    font-size: 12px;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+}
+
+.kline-indicator-row {
+    margin-bottom: 4px;
+}
+
+.kline-sub-readout {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px dashed var(--color-border);
+}
+
 .kline-toolbar {
     display: flex;
     align: flex-start;
