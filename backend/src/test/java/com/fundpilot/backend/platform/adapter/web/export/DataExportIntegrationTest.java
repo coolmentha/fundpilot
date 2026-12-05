@@ -93,8 +93,9 @@ class DataExportIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void 普通用户不能调用全量导出() throws Exception {
+        long userId = insertUser("export-nonadmin-" + System.nanoTime());
         Cookie user = new Cookie(AuthenticationFilter.COOKIE_NAME,
-                sessions.issue(testActorId(), UserRole.USER, 0L));
+                sessions.issue(userId, UserRole.USER, 0L));
 
         mockMvc.perform(get("/api/admin/export").cookie(user))
                 .andExpect(status().isForbidden());

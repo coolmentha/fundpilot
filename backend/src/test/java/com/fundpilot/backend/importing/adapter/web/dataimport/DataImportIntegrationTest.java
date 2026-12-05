@@ -42,8 +42,9 @@ class DataImportIntegrationTest extends AbstractIntegrationTest {
         assertThat(first.path("importedUserCount").asInt()).isEqualTo(1);
         assertThat(first.path("skippedUserCount").asInt()).isZero();
         JsonNode imported = first.path("importedUsers").get(0);
+        String temporaryPassword = imported.path("temporaryPassword").asText();
         assertThat(imported.path("username").asText()).isEqualTo(username);
-        assertThat(imported.path("temporaryPassword").asText()).hasSize(20);
+        assertThat(temporaryPassword).hasSize(20);
 
         Long ownerId = jdbc.queryForObject(
                 "SELECT id FROM site_user WHERE username = ?", Long.class, username);
@@ -53,7 +54,9 @@ class DataImportIntegrationTest extends AbstractIntegrationTest {
                 """, String.class, ownerId)).isEqualTo("USER");
         assertThat(jdbc.queryForObject("""
                 SELECT password_hash FROM site_user WHERE id = ?
-                """, String.class, ownerId)).startsWith("$2");
+                """, String.class, ownerId))
+                .isNotBlank()
+                .isNotEqualTo(temporaryPassword);
 
         Long portfolioFundId = jdbc.queryForObject("""
                 SELECT id FROM portfolio_fund WHERE owner_id = ?
@@ -123,8 +126,9 @@ class DataImportIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void 普通用户不能导入迁移包() throws Exception {
+        long userId = insertUser("import-nonadmin-" + System.nanoTime());
         Cookie user = new Cookie(AuthenticationFilter.COOKIE_NAME,
-                sessions.issue(testActorId(), UserRole.USER, 0L));
+                sessions.issue(userId, UserRole.USER, 0L));
 
         mockMvc.perform(post("/api/admin/import").cookie(user)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -142,6 +146,15 @@ class DataImportIntegrationTest extends AbstractIntegrationTest {
                 """, adminCookie());
         assertThat(wrongFormat.path("code").asText()).isEqualTo("DATA_IMPORT_INVALID");
         assertThat(wrongFormat.path("message").asText()).contains("不是 FundPilot 迁移包");
+    }
+
+    private long insertUser(String username) {
+        jdbc.update("""
+                INSERT INTO site_user (version, created_date, updated_date, username, password_hash,
+                                       role, enabled)
+                VALUES (0, now(), now(), ?, 'pbkdf2$test-hash', 'USER', true)
+                """, username);
+        return jdbc.queryForObject("SELECT id FROM site_user WHERE username = ?", Long.class, username);
     }
 
     private Cookie adminCookie() {

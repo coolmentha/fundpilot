@@ -1,7 +1,7 @@
 package com.fundpilot.backend.importing.application.command.dataimport;
 
-import com.fundpilot.backend.identityaccess.adapter.api.userimport.UserImportApi;
 import com.fundpilot.backend.importing.application.gateway.dataimport.DataImportStore;
+import com.fundpilot.backend.importing.application.gateway.dataimport.UserAccountGateway;
 import com.fundpilot.backend.platform.export.AdminDataExportService.ExportBundle;
 import com.fundpilot.backend.platform.export.AdminDataExportService.ExportUser;
 import com.fundpilot.backend.platform.web.error.BusinessException;
@@ -25,7 +25,7 @@ public class AdminDataImportCommandHandler {
     public static final String FORMAT = "fundpilot-export";
     public static final int SUPPORTED_FORMAT_VERSION = 1;
 
-    private final UserImportApi users;
+    private final UserAccountGateway users;
     private final DataImportStore store;
 
     @Transactional
@@ -49,7 +49,7 @@ public class AdminDataImportCommandHandler {
                 skipped.add(new SkippedUser(username, "目标实例已存在同名用户"));
                 continue;
             }
-            var created = users.create(new UserImportApi.CreateUser(
+            var created = users.create(new UserAccountGateway.CreateUser(
                     username, role(user.role()), user.enabled(), user.email()));
             store.importUserData(created.id(), user);
             imported.add(new ImportedUser(created.username(), created.temporaryPassword()));
@@ -73,12 +73,12 @@ public class AdminDataImportCommandHandler {
         }
     }
 
-    private UserImportApi.Role role(String role) {
+    private UserAccountGateway.Role role(String role) {
         if (role == null || role.isBlank()) {
-            return UserImportApi.Role.USER;
+            return UserAccountGateway.Role.USER;
         }
         try {
-            return UserImportApi.Role.valueOf(role);
+            return UserAccountGateway.Role.valueOf(role);
         } catch (IllegalArgumentException exception) {
             throw invalid("无法识别的用户角色: " + role);
         }
