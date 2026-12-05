@@ -1,7 +1,7 @@
 import {useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {Empty, Segmented} from 'antd';
-import {date as formatDate} from '../constants.js';
-import {useFundKline} from '../api/hooks.js';
+import {date as formatDate, money} from '../constants.js';
+import {useFundKline, useFundTransactions} from '../api/hooks.js';
 import {ThemeModeContext} from '../themeMode.js';
 import QueryErrorState from './QueryErrorState.jsx';
 import {disposeChart, initChart, observeChartResize} from './chartUtils.js';
@@ -9,6 +9,7 @@ import {calculateMacd, getChartColors, LINE_COLORS, MA_PERIODS, MACD_MIN_BARS, m
 
 const KLINE_MAX_BARS = {daily: 120, weekly: 104, monthly: 60};
 const PERIOD_LABELS = {daily: '日线', weekly: '周线', monthly: '月线'};
+const TRADE_DIRECTION = {INCREASE: 'buy', INVEST: 'buy', DECREASE: 'sell'};
 
 function finiteOr(value, fallback) {
     const number = Number(value);
@@ -25,6 +26,101 @@ function toKlineData(bar) {
         close,
         volume: finiteOr(bar.volume, 0),
     };
+}
+
+/** 北京自然日(YYYY-MM-DD)，与后端 tradeDate / K 线日期标签同一口径。 */
+function tradeDay(value) {
+    const day = formatDate(value);
+    return day === '-' ? null : day;
+}
+
+/** 周 K 按周一、月 K 按月聚合，与后端 aggregate 的分组键保持一致。 */
+function tradeBucket(day, period) {
+    if (period === 'weekly') {
+        const [year, month, date] = day.split('-').map(Number);
+        const utc = new Date(Date.UTC(year, month - 1, date));
+        utc.setUTCDate(utc.getUTCDate() - ((utc.getUTCDay() + 6) % 7));
+        return utc.toISOString().slice(0, 10);
+    }
+    if (period === 'monthly') return day.slice(0, 7);
+    return day;
+}
+
+/**
+ * 已确认的真实买卖按 K 线周期聚合：日线精确到天，周/月线归入同一周一/月的 K 线。
+ * 返回 Map<bar.date, {buyCount, buyAmount, sellCount, sellAmount}>。
+ */
+function buildTradeMarks(bars, transactions, period) {
+    const marks = new Map();
+    if (!bars.length) return marks;
+    const trades = (transactions || []).filter(
+        (transaction) => transaction.status === 'CONFIRMED' && TRADE_DIRECTION[transaction.source],
+    );
+    if (!trades.length) return marks;
+    const barDateByBucket = new Map();
+    for (const bar of bars) {
+        const day = tradeDay(bar.date);
+        if (day) barDateByBucket.set(tradeBucket(day, period), bar.date);
+    }
+    for (const transaction of trades) {
+        const day = tradeDay(transaction.tradeDate);
+        if (!day) continue;
+        const barDate = barDateByBucket.get(tradeBucket(day, period));
+        if (!barDate) continue;
+        const aggregate = marks.get(barDate) || {buyCount: 0, buyAmount: 0, sellCount: 0, sellAmount: 0};
+        const amount = Number(transaction.amount) || 0;
+        if (TRADE_DIRECTION[transaction.source] === 'buy') {
+            aggregate.buyCount += 1;
+            aggregate.buyAmount += amount;
+        } else {
+            aggregate.sellCount += 1;
+            aggregate.sellAmount += amount;
+        }
+        marks.set(barDate, aggregate);
+    }
+    return marks;
+}
+
+function tradeBadge(bar, aggregate, colors) {
+    const items = [];
+    if (aggregate.buyCount > 0) {
+        items.push({
+            coord: [bar.date, bar.low],
+            symbol: 'roundRect',
+            symbolSize: aggregate.buyCount > 9 ? [28, 18] : [18, 18],
+            symbolOffset: [0, 13],
+            itemStyle: {color: colors.up, borderColor: '#FFFFFF', borderWidth: 1},
+            label: {
+                show: true, position: 'inside', color: '#FFFFFF', fontSize: 10, fontWeight: 600,
+                formatter: aggregate.buyCount > 1 ? `B${aggregate.buyCount}` : 'B',
+            },
+            silent: true,
+        });
+    }
+    if (aggregate.sellCount > 0) {
+        items.push({
+            coord: [bar.date, bar.high],
+            symbol: 'roundRect',
+            symbolSize: aggregate.sellCount > 9 ? [28, 18] : [18, 18],
+            symbolOffset: [0, -13],
+            itemStyle: {color: colors.down, borderColor: '#FFFFFF', borderWidth: 1},
+            label: {
+                show: true, position: 'inside', color: '#FFFFFF', fontSize: 10, fontWeight: 600,
+                formatter: aggregate.sellCount > 1 ? `S${aggregate.sellCount}` : 'S',
+            },
+            silent: true,
+        });
+    }
+    return items;
+}
+
+function tradeMarkPointData(bars, tradeMarks, colors) {
+    const items = [];
+    for (const bar of bars) {
+        const aggregate = tradeMarks.get(bar.date);
+        if (aggregate) items.push(...tradeBadge(bar, aggregate, colors));
+    }
+    return items;
 }
 
 function priceText(value) {
@@ -130,7 +226,7 @@ function computeBarMetrics(bars, index) {
     };
 }
 
-function buildNavOption(bars, colors) {
+function buildNavOption(bars, colors, tradeMarks) {
     const dates = bars.map((bar) => bar.date);
     return {
         animation: false,
@@ -150,11 +246,12 @@ function buildNavOption(bars, colors) {
             showSymbol: false,
             lineStyle: {color: colors.primary, width: 2},
             areaStyle: {color: colors.area},
+            markPoint: {silent: true, data: tradeMarkPointData(bars, tradeMarks, colors)},
         }],
     };
 }
 
-function buildKlineOption(bars, period, maSelected, sub, colors, maSeriesMap, macd) {
+function buildKlineOption(bars, period, maSelected, sub, colors, maSeriesMap, macd, tradeMarks) {
     const dataOffset = Math.max(0, bars.length - (KLINE_MAX_BARS[period] || KLINE_MAX_BARS.daily));
     const visibleBars = bars.slice(dataOffset);
     const dates = visibleBars.map((bar) => bar.date);
@@ -207,6 +304,7 @@ function buildKlineOption(bars, period, maSelected, sub, colors, maSeriesMap, ma
             data: [
                 {type: 'max', valueDim: 'highest', label: {position: 'top'}},
                 {type: 'min', valueDim: 'lowest', label: {position: 'bottom'}},
+                ...tradeMarkPointData(visibleBars, tradeMarks, colors),
             ],
         },
     }];
@@ -292,11 +390,16 @@ export default function KlineChart({portfolioFundId, fundSubType}) {
     const containerRef = useRef(null);
     const chartRef = useRef(null);
     const {data: kline, isLoading, isError, refetch} = useFundKline(portfolioFundId, period);
+    const {data: transactions} = useFundTransactions(portfolioFundId);
     const chartType = kline?.chartType;
     const isIndexLike = ['ETF', 'INDEX', 'INDEX_ENHANCED'].includes(fundSubType);
     const bars = useMemo(() => (kline?.bars || [])
         .filter((bar) => Number.isFinite(Number(bar.close)))
         .map(toKlineData), [kline]);
+    const tradeMarks = useMemo(
+        () => buildTradeMarks(bars, transactions, chartType === 'kline' ? period : 'daily'),
+        [bars, transactions, chartType, period],
+    );
     const hasData = !!chartType && bars.length > 0;
     const showToolbar = isIndexLike && chartType === 'kline' && hasData;
     const colors = useMemo(() => getChartColors(themeMode), [themeMode]);
@@ -356,15 +459,16 @@ export default function KlineChart({portfolioFundId, fundSubType}) {
             return;
         }
         const option = chartType === 'nav'
-            ? buildNavOption(bars, colors)
-            : buildKlineOption(bars, period, maSelected, sub, colors, maSeriesMap, macd);
+            ? buildNavOption(bars, colors, tradeMarks)
+            : buildKlineOption(bars, period, maSelected, sub, colors, maSeriesMap, macd, tradeMarks);
         chart.setOption(option, {notMerge: true});
         chart.resize();
-    }, [bars, chartType, colors, kline, maSelected, maSeriesMap, macd, period, sub]);
+    }, [bars, chartType, colors, kline, maSelected, maSeriesMap, macd, period, sub, tradeMarks]);
 
     const height = chartType === 'kline' ? (sub === 'NONE' ? 420 : 520) : 360;
     const activeIndex = hoverIndex !== null && hoverIndex < bars.length ? hoverIndex : bars.length - 1;
     const activeMetrics = useMemo(() => computeBarMetrics(bars, activeIndex), [bars, activeIndex]);
+    const activeTrade = activeMetrics ? tradeMarks.get(activeMetrics.bar.date) : null;
     const isHovering = hoverIndex !== null && activeMetrics !== null;
 
     const toggleMa = (value) => {
@@ -415,6 +519,20 @@ export default function KlineChart({portfolioFundId, fundSubType}) {
                             </span>
                         )}
                     </div>
+                </div>
+            )}
+            {activeTrade && (
+                <div className="kline-trade-readout" data-testid="kline-trade-readout">
+                    {activeTrade.buyCount > 0 && (
+                        <span style={{color: colors.up}}>
+                            买入 {activeTrade.buyCount}笔 {money(activeTrade.buyAmount)}
+                        </span>
+                    )}
+                    {activeTrade.sellCount > 0 && (
+                        <span style={{color: colors.down}}>
+                            卖出 {activeTrade.sellCount}笔 {money(activeTrade.sellAmount)}
+                        </span>
+                    )}
                 </div>
             )}
             {showToolbar && (

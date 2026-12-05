@@ -1,12 +1,14 @@
 import * as echarts from 'echarts/core';
-import {DataZoomComponent, GridComponent, MarkLineComponent, TooltipComponent} from 'echarts/components';
+import {DataZoomComponent, GraphicComponent, GridComponent, MarkLineComponent, MarkPointComponent, TooltipComponent} from 'echarts/components';
 import {BarChart, CandlestickChart, LineChart} from 'echarts/charts';
 import {CanvasRenderer} from 'echarts/renderers';
 
 echarts.use([
     DataZoomComponent,
+    GraphicComponent,
     GridComponent,
     MarkLineComponent,
+    MarkPointComponent,
     TooltipComponent,
     BarChart,
     CandlestickChart,

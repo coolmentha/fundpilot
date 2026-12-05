@@ -1,8 +1,8 @@
 import React, {act} from 'react';
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createRoot} from 'react-dom/client';
 
-const {chart, listeners, useFundKline} = vi.hoisted(() => {
+const {chart, listeners, useFundKline, useFundTransactions} = vi.hoisted(() => {
     const handlers = new Map();
     return {
         listeners: handlers,
@@ -16,6 +16,7 @@ const {chart, listeners, useFundKline} = vi.hoisted(() => {
             }),
         },
         useFundKline: vi.fn(),
+        useFundTransactions: vi.fn(),
     };
 });
 
@@ -24,7 +25,7 @@ vi.mock('./chartUtils.js', () => ({
     disposeChart: vi.fn(),
     observeChartResize: vi.fn(() => vi.fn()),
 }));
-vi.mock('../api/hooks.js', () => ({useFundKline}));
+vi.mock('../api/hooks.js', () => ({useFundKline, useFundTransactions}));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.React = React;
@@ -54,6 +55,10 @@ function makeKline(chartType = 'kline', length = 40) {
 describe('KlineChart', () => {
     let container;
     let root;
+
+    beforeEach(() => {
+        useFundTransactions.mockReturnValue({data: []});
+    });
 
     afterEach(async () => {
         if (root) await act(async () => root.unmount());
@@ -191,5 +196,129 @@ describe('KlineChart', () => {
         expect(monthlyOption.xAxis[0].data[0]).toBe('2026-12-07T00:00:00.000Z');
         expect(monthlyOption.series.every((series) => series.data.length === 60)).toBe(true);
         expect(monthlyOption.dataZoom[0]).toMatchObject({startValue: 0, endValue: 59});
+    });
+
+    it('已确认买卖按日聚合为 B/S 徽标，待确认与非买卖流水不标记', async () => {
+        const kline = makeKline('kline', 10);
+        useFundKline.mockReturnValue({data: kline, isLoading: false, isError: false, refetch: vi.fn()});
+        useFundTransactions.mockReturnValue({data: [
+            {tradeDate: '2026-01-03T00:00:00Z', source: 'INCREASE', status: 'CONFIRMED', amount: 1000},
+            {tradeDate: '2026-01-03T00:00:00Z', source: 'INVEST', status: 'CONFIRMED', amount: 500},
+            {tradeDate: '2026-01-04T00:00:00Z', source: 'DECREASE', status: 'CONFIRMED', amount: 800},
+            {tradeDate: '2026-01-05T00:00:00Z', source: 'TRANSFER_IN', status: 'CONFIRMED', amount: 300},
+            {tradeDate: '2026-01-05T00:00:00Z', source: 'ADJUST_IN', status: 'CONFIRMED', amount: 300},
+            {tradeDate: '2026-01-06T00:00:00Z', source: 'INCREASE', status: 'PENDING', amount: 300},
+        ]});
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        await act(async () => root.render(<KlineChart portfolioFundId={1} fundSubType="ETF"/>));
+        const marks = chart.setOption.mock.lastCall[0]
+            .series.find((series) => series.type === 'candlestick').markPoint.data;
+        expect(marks).toHaveLength(4);
+        const buy = marks.find((mark) => mark.label.formatter === 'B2');
+        expect(buy.coord).toEqual([kline.bars[2].date, Number(kline.bars[2].low)]);
+        expect(buy.symbolOffset).toEqual([0, 13]);
+        const sell = marks.find((mark) => mark.label.formatter === 'S');
+        expect(sell.coord).toEqual([kline.bars[3].date, Number(kline.bars[3].high)]);
+        expect(sell.symbolOffset).toEqual([0, -13]);
+    });
+
+    it('周 K 把同一周的交易聚合到该周最后一根 K 线，无对应 K 线的交易忽略', async () => {
+        useFundKline.mockReturnValue({data: {
+            chartType: 'kline',
+            benchmark: '沪深300',
+            bars: [
+                {date: '2026-01-02T00:00:00.000Z', open: 1, high: 1.1, low: 0.9, close: 1.05, volume: 10},
+                {date: '2026-01-09T00:00:00.000Z', open: 1.05, high: 1.2, low: 1, close: 1.15, volume: 20},
+            ],
+        }, isLoading: false, isError: false, refetch: vi.fn()});
+        useFundTransactions.mockReturnValue({data: [
+            {tradeDate: '2026-01-05T00:00:00Z', source: 'INCREASE', status: 'CONFIRMED', amount: 1000},
+            {tradeDate: '2026-01-12T00:00:00Z', source: 'DECREASE', status: 'CONFIRMED', amount: 200},
+        ]});
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        await act(async () => root.render(<KlineChart portfolioFundId={1} fundSubType="ETF"/>));
+        const weekly = [...container.querySelectorAll('.ant-segmented-item')]
+            .find((item) => item.textContent.includes('周K'));
+        await act(async () => weekly.click());
+        const marks = chart.setOption.mock.lastCall[0]
+            .series.find((series) => series.type === 'candlestick').markPoint.data;
+
+        expect(marks).toHaveLength(3);
+        expect(marks.find((mark) => mark.label.formatter === 'B').coord)
+            .toEqual(['2026-01-09T00:00:00.000Z', 1]);
+        expect(marks.some((mark) => mark.label.formatter === 'S')).toBe(false);
+    });
+
+    it('可见窗口外的旧交易不生成标记', async () => {
+        useFundKline.mockReturnValue({data: makeKline('kline', 130), isLoading: false, isError: false, refetch: vi.fn()});
+        useFundTransactions.mockReturnValue({data: [
+            {tradeDate: '2026-01-03T00:00:00Z', source: 'INCREASE', status: 'CONFIRMED', amount: 1000},
+            {tradeDate: '2026-01-13T00:00:00Z', source: 'DECREASE', status: 'CONFIRMED', amount: 500},
+        ]});
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        await act(async () => root.render(<KlineChart portfolioFundId={1} fundSubType="ETF"/>));
+        const marks = chart.setOption.mock.lastCall[0]
+            .series.find((series) => series.type === 'candlestick').markPoint.data;
+        expect(marks).toHaveLength(3);
+        expect(marks.some((mark) => mark.label.formatter === 'B')).toBe(false);
+        expect(marks.some((mark) => mark.label.formatter === 'S')).toBe(true);
+    });
+
+    it('悬停有交易的 K 线时展示当日买卖笔数与金额', async () => {
+        useFundKline.mockReturnValue({data: makeKline('kline', 10), isLoading: false, isError: false, refetch: vi.fn()});
+        useFundTransactions.mockReturnValue({data: [
+            {tradeDate: '2026-01-03T00:00:00Z', source: 'INCREASE', status: 'CONFIRMED', amount: 1000},
+            {tradeDate: '2026-01-03T00:00:00Z', source: 'INVEST', status: 'CONFIRMED', amount: 500},
+            {tradeDate: '2026-01-04T00:00:00Z', source: 'DECREASE', status: 'CONFIRMED', amount: 800},
+        ]});
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        await act(async () => root.render(<KlineChart portfolioFundId={1} fundSubType="ETF"/>));
+        expect(container.querySelector('[data-testid="kline-trade-readout"]')).toBeNull();
+
+        await act(async () => {
+            listeners.get('updateAxisPointer')?.({axesInfo: [{axisDim: 'x', value: 2}]});
+        });
+        const readout = container.querySelector('[data-testid="kline-trade-readout"]');
+        expect(readout.textContent).toContain('买入 2笔');
+        expect(readout.textContent).toContain('1,500');
+        expect(readout.textContent).not.toContain('卖出');
+
+        await act(async () => {
+            listeners.get('updateAxisPointer')?.({axesInfo: [{axisDim: 'x', value: 3}]});
+        });
+        expect(container.querySelector('[data-testid="kline-trade-readout"]').textContent).toContain('卖出 1笔');
+
+        await act(async () => {
+            listeners.get('updateAxisPointer')?.({axesInfo: [{axisDim: 'x', value: 1}]});
+        });
+        expect(container.querySelector('[data-testid="kline-trade-readout"]')).toBeNull();
+    });
+
+    it('净值走势模式同样标记买卖点', async () => {
+        useFundKline.mockReturnValue({data: makeKline('nav', 10), isLoading: false, isError: false, refetch: vi.fn()});
+        useFundTransactions.mockReturnValue({data: [
+            {tradeDate: '2026-01-03T00:00:00Z', source: 'INCREASE', status: 'CONFIRMED', amount: 1000},
+        ]});
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        await act(async () => root.render(<KlineChart portfolioFundId={1} fundSubType="ACTIVE"/>));
+        const nav = chart.setOption.mock.lastCall[0].series[0];
+        expect(nav.markPoint.data).toHaveLength(1);
+        expect(nav.markPoint.data[0].coord[0]).toBe('2026-01-03T00:00:00.000Z');
+        expect(nav.markPoint.data[0].label.formatter).toBe('B');
     });
 });

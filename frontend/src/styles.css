@@ -1466,6 +1466,15 @@ a:focus-visible { outline: 2px solid color-mix(in srgb, var(--color-primary) 55%
     border-top: 1px dashed var(--color-border);
 }
 
+.kline-trade-readout {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    margin: 4px 0 8px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
 .kline-toolbar {
     display: flex;
     align: flex-start;
