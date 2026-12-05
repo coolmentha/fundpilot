@@ -85,7 +85,7 @@ export class ApiError extends Error {
 }
 
 // 便捷方法
-export const get = (path) => apiFetch(path);
+export const get = (path, options = {}) => apiFetch(path, options);
 export const post = (path, body, options = {}) => apiFetch(path, {...options, method: 'POST', body});
 export const put = (path, body) => apiFetch(path, {method: 'PUT', body});
 export const del = (path) => apiFetch(path, {method: 'DELETE'});

@@ -421,6 +421,28 @@ export function useAdminJobStatus() {
     return useQuery({queryKey: ['admin-jobs'], queryFn: () => get('/api/admin/jobs')});
 }
 
+/** 管理员导出全部用户业务数据；数据量可能较大，放宽单次请求超时。 */
+export function exportAdminData() {
+    return get('/api/admin/export', {timeoutMs: 120_000});
+}
+
+export function useAdminDataExport() {
+    return useMutation({mutationFn: exportAdminData});
+}
+
+/** 管理员导入迁移包；导入会写入大量数据，放宽单次请求超时。 */
+export function importAdminData(bundle) {
+    return post('/api/admin/import', bundle, {timeoutMs: 120_000});
+}
+
+export function useAdminDataImport() {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: importAdminData,
+        onSuccess: () => qc.invalidateQueries(),
+    });
+}
+
 export function saveAdminUser(path, body) {
     return post(path, body);
 }

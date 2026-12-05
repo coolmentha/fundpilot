@@ -12,6 +12,11 @@
 
 本清单用于把持久化实现收敛到唯一模块；遗留表不代表可写目标，已删除表只作历史留痕。
 
+**迁移导入例外**：`com.fundpilot.backend.importing.infrastructure.persistence.dataimport.JdbcDataImportStore`
+是管理员迁移包导入的跨模块恢复通道，按导出包原值直接写入各业务表并在同一事务内完成。
+它只在显式导入期间运行，不改变各表的常态读写归属；账号创建仍通过
+`identityaccess` 的 `UserImportApi` 完成。
+
 ## 主表
 
 | 表名 | 归属模块 | 状态 | 证据（类全限定名 或 无代码引用） |

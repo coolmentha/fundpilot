@@ -1,9 +1,11 @@
 import React from 'react';
 import {App, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tabs, Tag, Tooltip, Typography} from 'antd';
-import {DatabaseOutlined, PlusOutlined, ReloadOutlined, UserOutlined} from '@ant-design/icons';
+import {DatabaseOutlined, DownloadOutlined, PlusOutlined, ReloadOutlined, UploadOutlined, UserOutlined} from '@ant-design/icons';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc.js';
-import {useAdminAction, useAdminJobStatus, useAdminUserMutation, useAdminUsers} from '../api/hooks.js';
+import {useAdminAction, useAdminDataExport, useAdminDataImport, useAdminJobStatus, useAdminUserMutation, useAdminUsers} from '../api/hooks.js';
+import {downloadJson} from '../download.js';
+import {parseImportFile} from '../importBundle.js';
 
 dayjs.extend(utc);
 
@@ -12,16 +14,53 @@ const {Title, Text} = Typography;
 export default function AdminPage() {
     const {message} = App.useApp();
     const adminAction = useAdminAction();
+    const dataExport = useAdminDataExport();
+    const dataImport = useAdminDataImport();
     const users = useAdminUsers();
     const jobs = useAdminJobStatus();
     const userMutation = useAdminUserMutation();
     const [createOpen, setCreateOpen] = React.useState(false);
     const [jobKeyword, setJobKeyword] = React.useState('');
+    const [importCandidate, setImportCandidate] = React.useState(null);
+    const [importResult, setImportResult] = React.useState(null);
+    const importFileInput = React.useRef(null);
     const [form] = Form.useForm();
     const run = async (action, successMsg) => {
         try {
             const result = await adminAction.mutateAsync({action});
             message.success(successMsg(result));
+        } catch {
+            // 错误由全局 mutation onError 弹 notification,这里不重复提示
+        }
+    };
+
+    const downloadExport = async () => {
+        try {
+            const bundle = await dataExport.mutateAsync();
+            downloadJson(bundle, `fundpilot-export-${dayjs().format('YYYYMMDD-HHmmss')}.json`);
+            message.success(`已导出 ${bundle?.users?.length ?? 0} 位用户的数据`);
+        } catch {
+            // 错误由全局 mutation onError 弹 notification,这里不重复提示
+        }
+    };
+
+    const chooseImportFile = async (event) => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        try {
+            const bundle = await parseImportFile(file);
+            setImportCandidate({bundle, filename: file.name});
+        } catch (error) {
+            message.error(error.message);
+        }
+    };
+
+    const runImport = async () => {
+        try {
+            const result = await dataImport.mutateAsync(importCandidate.bundle);
+            setImportCandidate(null);
+            setImportResult(result);
         } catch {
             // 错误由全局 mutation onError 弹 notification,这里不重复提示
         }
@@ -78,6 +117,25 @@ export default function AdminPage() {
                         </Popconfirm>
                     }>
                         <Text type="secondary">从上证指数日K线提取交易日(周末节假日自动跳过)，写入 trading_calendar 表，供 MIN_HOLD_DAYS 判定。</Text>
+                    </Card>
+                    <Card size="small" title="数据导出" extra={
+                        <Button icon={<DownloadOutlined/>} loading={dataExport.isPending}
+                                onClick={downloadExport}>导出全部用户数据</Button>
+                    }>
+                        <Text type="secondary">
+                            生成包含全部用户组合基金、分组、交易、定投计划、预算与提醒规则的 JSON
+                            迁移包；不含密码、Open API Token 及可重建的行情/收益衍生数据。
+                        </Text>
+                    </Card>
+                    <Card size="small" title="数据导入" extra={
+                        <Button icon={<UploadOutlined/>} onClick={() => importFileInput.current?.click()}>
+                            导入迁移包
+                        </Button>
+                    }>
+                        <Text type="secondary">
+                            从其他实例的 JSON 迁移包恢复数据：目标实例已存在的用户名整体跳过；
+                            新用户自动建号并生成一次性临时密码，导入完成后仅展示一次。
+                        </Text>
                     </Card>
                 </Space>
             </Card>
@@ -209,11 +267,64 @@ export default function AdminPage() {
             </section>
     );
 
+    const importedUsers = importResult?.importedUsers ?? [];
+    const skippedUsers = importResult?.skippedUsers ?? [];
+
     return (
-        <Tabs defaultActiveKey="operations" items={[
-            {key: 'operations', label: '管理操作', children: operations},
-            {key: 'monitoring', label: '系统监控', children: monitoring},
-            {key: 'users', label: '用户管理', children: userManagement},
-        ]}/>
+        <>
+            <Tabs defaultActiveKey="operations" items={[
+                {key: 'operations', label: '管理操作', children: operations},
+                {key: 'monitoring', label: '系统监控', children: monitoring},
+                {key: 'users', label: '用户管理', children: userManagement},
+            ]}/>
+            <input ref={importFileInput} type="file" accept=".json,application/json" hidden
+                   aria-label="选择迁移包文件" onChange={chooseImportFile}/>
+            <Modal title="确认导入迁移包" open={!!importCandidate}
+                   okText="开始导入" cancelText="取消" confirmLoading={dataImport.isPending}
+                   onOk={runImport} onCancel={() => setImportCandidate(null)}>
+                <Space direction="vertical" size="small">
+                    <Text>文件：{importCandidate?.filename}</Text>
+                    <Text>将导入 {importCandidate?.bundle?.users?.length ?? 0} 位用户的数据。</Text>
+                    <Text type="warning">
+                        目标实例已存在的用户名会整体跳过；新用户将获得一次性临时密码。
+                        导入在同一事务内完成，失败时不会留下部分数据。
+                    </Text>
+                </Space>
+            </Modal>
+            <Modal title="导入完成" open={!!importResult} width={680}
+                   footer={<Button onClick={() => setImportResult(null)}>关闭</Button>}
+                   onCancel={() => setImportResult(null)}>
+                <Space direction="vertical" size="middle" className="full-width">
+                    <Text>
+                        成功导入 {importResult?.importedUserCount ?? 0} 位用户，
+                        跳过 {importResult?.skippedUserCount ?? 0} 位。
+                    </Text>
+                    {importedUsers.length > 0 && (
+                        <div>
+                            <Text strong>新建账号（临时密码仅显示一次，请立即分发）</Text>
+                            <Table rowKey="username" size="small" pagination={false}
+                                   dataSource={importedUsers}
+                                   columns={[
+                                       {title: '用户名', dataIndex: 'username'},
+                                       {title: '临时密码', dataIndex: 'temporaryPassword',
+                                        render: (password) => <Text code copyable>{password}</Text>},
+                                   ]}/>
+                        </div>
+                    )}
+                    {skippedUsers.length > 0 && (
+                        <div>
+                            <Text strong>已跳过的用户</Text>
+                            <Table rowKey="username" size="small" pagination={false}
+                                   dataSource={skippedUsers}
+                                   columns={[
+                                       {title: '用户名', dataIndex: 'username',
+                                        render: (username) => username || '（空用户名）'},
+                                       {title: '原因', dataIndex: 'reason'},
+                                   ]}/>
+                        </div>
+                    )}
+                </Space>
+            </Modal>
+        </>
     );
 }
